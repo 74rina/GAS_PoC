@@ -14,7 +14,6 @@ export function createGas({ properties = {}, fetch, approveMock = true, approveR
     addMetaTag(...value) { html.meta.push(value); return this; },
     setXFrameOptionsMode(value) { html.frameMode = value; return this; },
   };
-  const template = { evaluate: () => output };
   const context = vm.createContext({
     PropertiesService: { getScriptProperties: () => ({ getProperty: key => settings[key] ?? null }) },
     UrlFetchApp: {
@@ -24,7 +23,7 @@ export function createGas({ properties = {}, fetch, approveMock = true, approveR
       },
     },
     HtmlService: {
-      createTemplateFromFile(name) { html.templateName = name; return template; },
+      createHtmlOutputFromFile(name) { html.fileName = name; return output; },
       XFrameOptionsMode: { ALLOWALL: 'ALLOWALL' },
     },
     // 予約番号・PIN・トークンをログへ出す変更が入るとテストが失敗する。
@@ -36,9 +35,9 @@ export function createGas({ properties = {}, fetch, approveMock = true, approveR
   if (approveReal) testSource = testSource.replace('real: Object.freeze([])', `real: Object.freeze([${JSON.stringify(API_URL)}])`);
   vm.runInContext(testSource, context, { filename: 'Code.gs' });
   return {
-    lookup: (site = '1', reservation = 'POC-OK') => JSON.parse(JSON.stringify(context.lookupPins(site, reservation))),
+    lookup: (reservation = 'POC-OK', space = 'POC-SPACE-001') => JSON.parse(JSON.stringify(context.lookupPins(reservation, space))),
     doGet: () => context.doGet(),
-    context, calls, settings, html, template,
+    context, calls, settings, html,
   };
 }
 

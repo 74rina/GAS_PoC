@@ -30,8 +30,8 @@
       .card { padding: 28px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: 0 6px 24px #203d3610; }
       .field + .field { margin-top: 22px; }
       label { display: block; margin-bottom: 8px; font-size: 15px; font-weight: 700; }
-      select, input, button { font: inherit; }
-      select, input {
+      input, button { font: inherit; }
+      input {
         width: 100%; min-height: 50px; padding: 11px 13px; border: 1px solid #a6b6b0;
         border-radius: 8px; background: #fff; color: var(--ink); font-size: 16px;
       }
@@ -74,24 +74,25 @@
   <body>
     <main>
       <header>
-        <p class="eyebrow">ふれあい貸し会議室 · 接続検証用</p>
+        <p class="eyebrow">会議室キーボックス管理PoC</p>
         <h1>キーボックスの<br>暗証番号確認</h1>
-        <p class="intro">ご予約のサイトと予約番号を入力してください。</p>
+        <p class="intro">予約番号とスペースIDを入力してください。</p>
       </header>
       <section class="card" aria-label="予約情報の入力">
         <form id="lookup-form">
-          <div class="field">
-            <label for="site-id">予約サイト</label>
-            <select id="site-id" name="siteId" required>
-              <option value="">選択してください</option>
-            </select>
-          </div>
           <div class="field">
             <label for="reservation-id">予約番号</label>
             <input id="reservation-id" name="reservationId" type="text" maxlength="128" required
               placeholder="予約番号を入力" autocomplete="off" autocapitalize="off" spellcheck="false"
               aria-describedby="reservation-hint">
             <p id="reservation-hint" class="hint">予約確定メッセージに記載の番号を入力してください。</p>
+          </div>
+          <div class="field">
+            <label for="space-id">スペースID</label>
+            <input id="space-id" name="spaceId" type="text" maxlength="64" required
+              placeholder="POC-SPACE-001" autocomplete="off" autocapitalize="off" spellcheck="false"
+              aria-describedby="space-hint">
+            <p id="space-hint" class="hint">予約確定メッセージに記載のスペースIDを入力してください。</p>
           </div>
           <button id="submit-button" class="submit" type="submit">暗証番号を確認する</button>
         </form>
@@ -115,14 +116,13 @@
       </section>
       <p class="footnote">この画面は架空の予約データを使った動作確認用です。</p>
     </main>
-    <script type="application/json" id="site-options"><?!= siteOptionsJson ?></script>
     <script>
       (function () {
         'use strict';
 
         var form = document.getElementById('lookup-form');
-        var siteInput = document.getElementById('site-id');
         var reservationInput = document.getElementById('reservation-id');
+        var spaceInput = document.getElementById('space-id');
         var submitButton = document.getElementById('submit-button');
         var status = document.getElementById('status');
         var result = document.getElementById('result');
@@ -133,12 +133,11 @@
         var previousSection = document.getElementById('previous-pins');
         var previousList = document.getElementById('previous-list');
         var previousPins = [];
-        var allowedSites = [];
         var revision = 0;
         var busy = false;
         var unavailableMessage = '現在、暗証番号を確認できません。時間をおいて、もう一度お試しください。';
         var errorMessages = {
-          INVALID_INPUT: '予約サイトと予約番号を確認してください。',
+          INVALID_INPUT: '予約番号とスペースIDを確認してください。',
           NOT_FOUND: '暗証番号を確認できませんでした。予約内容や確認できる時間をご確認ください。',
           RATE_LIMITED: '確認の回数が多くなっています。しばらく時間をおいて、もう一度お試しください。',
           CONFIG_ERROR: unavailableMessage,
@@ -185,6 +184,18 @@
             typeof item.valid_from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.valid_from);
         }
 
+        function normalizedInput(value, maxLength) {
+          if (value.length > maxLength) return null;
+          var trimmed = value.trim();
+          if (!trimmed || /[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) return null;
+          try {
+            encodeURIComponent(trimmed);
+          } catch (error) {
+            return null;
+          }
+          return trimmed;
+        }
+
         function renderResult(data) {
           if (!data || typeof data.space_name !== 'string' || !data.space_name.trim() ||
               !validPin(data.current_pin) || !Array.isArray(data.previous_pins) ||
@@ -224,16 +235,15 @@
           previousToggle.textContent = expanding ? '以前の暗証番号を閉じる' : '開錠できない場合';
         });
 
-        siteInput.addEventListener('change', inputChanged);
+        spaceInput.addEventListener('input', inputChanged);
         reservationInput.addEventListener('input', inputChanged);
         form.addEventListener('submit', function (event) {
           event.preventDefault();
           if (busy) return;
           clearResult();
-          var siteId = siteInput.value;
-          var reservationId = reservationInput.value.trim();
-          if (!allowedSites.some(function (site) { return site.id === siteId; }) ||
-              !reservationId || reservationId.length > 128) {
+          var reservationId = normalizedInput(reservationInput.value, 128);
+          var spaceId = normalizedInput(spaceInput.value, 64);
+          if (!reservationId || !spaceId) {
             showStatus(errorMessages.INVALID_INPUT, true);
             return;
           }
@@ -264,28 +274,12 @@
               .withFailureHandler(function () {
                 if (finish()) showStatus(errorMessages.NETWORK_ERROR, true);
               })
-              .lookupPins(siteId, reservationId);
+              .lookupPins(reservationId, spaceId);
           } catch (error) {
             if (finish()) showStatus(errorMessages.NETWORK_ERROR, true);
           }
         });
 
-        try {
-          var sites = JSON.parse(document.getElementById('site-options').textContent);
-          if (!Array.isArray(sites) || !sites.length || !sites.every(function (site) {
-            return site && typeof site.id === 'string' && site.id && typeof site.label === 'string' && site.label;
-          })) throw new Error('Invalid site options');
-          allowedSites = sites;
-          sites.forEach(function (site) {
-            var option = document.createElement('option');
-            option.value = site.id;
-            option.textContent = site.label;
-            siteInput.appendChild(option);
-          });
-        } catch (error) {
-          submitButton.disabled = true;
-          showStatus(unavailableMessage, true);
-        }
       })();
     </script>
   </body>

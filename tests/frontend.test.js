@@ -38,15 +38,14 @@ function page(options = {}) {
   ['status', 'result', 'previous-toggle', 'previous-pins'].forEach((id) => {
     elements[id].hidden = true;
   });
-  elements['site-options'].textContent = JSON.stringify(options.sites || [{ id: '99', label: '架空予約サイト' }]);
   const calls = [];
   let success;
   let failure;
   const runner = {
     withSuccessHandler(callback) { success = callback; return runner; },
     withFailureHandler(callback) { failure = callback; return runner; },
-    lookupPins(siteId, reservationId) {
-      calls.push({ siteId, reservationId, success, failure });
+    lookupPins(reservationId, spaceId) {
+      calls.push({ reservationId, spaceId, success, failure });
     }
   };
   const context = {
@@ -57,9 +56,9 @@ function page(options = {}) {
   };
   if (!options.noGoogle) context.google = { script: { run: runner } };
   vm.runInNewContext(script, context);
-  function submit(reservationId = 'POC-OK') {
-    elements['site-id'].value = '99';
+  function submit(reservationId = 'POC-OK', spaceId = 'POC-SPACE-001') {
     elements['reservation-id'].value = reservationId;
+    elements['space-id'].value = spaceId;
     elements['lookup-form'].trigger('submit');
   }
   return { elements, calls, submit };
@@ -82,8 +81,9 @@ function successData() {
 
 test('renders leading zero PIN and treats external room name as plain text', () => {
   const ui = page();
-  ui.submit('  POC-OK  ');
+  ui.submit('  POC-OK  ', '  POC-SPACE-001  ');
   assert.equal(ui.calls[0].reservationId, 'POC-OK');
+  assert.equal(ui.calls[0].spaceId, 'POC-SPACE-001');
   assert.equal(ui.elements['submit-button'].disabled, true);
   ui.calls[0].success(successData());
   assert.equal(ui.elements['submit-button'].disabled, false);
@@ -124,27 +124,29 @@ test('new submission clears previous PINs immediately and errors never expose ra
   assert.doesNotMatch(ui.elements.status.textContent, /Cancelled|secret/);
 });
 
-test('input changes invalidate an in-flight result and duplicate submits are blocked', () => {
-  const ui = page();
-  ui.submit();
-  ui.submit();
-  assert.equal(ui.calls.length, 1);
-  ui.elements['reservation-id'].value = 'POC-NEXT';
-  ui.elements['reservation-id'].trigger('input');
-  assert.equal(ui.elements['submit-button'].disabled, true);
-  ui.calls[0].success(successData());
-  assert.equal(ui.elements['submit-button'].disabled, false);
-  assert.equal(ui.elements.result.hidden, true);
-  assert.equal(ui.elements['current-pin'].textContent, '');
-  assert.match(ui.elements.status.textContent, /もう一度/);
+test('editing either field invalidates an in-flight result and duplicate submits are blocked', () => {
+  for (const field of ['reservation-id', 'space-id']) {
+    const ui = page();
+    ui.submit();
+    ui.submit();
+    assert.equal(ui.calls.length, 1);
+    ui.elements[field].value = 'POC-NEXT';
+    ui.elements[field].trigger('input');
+    assert.equal(ui.elements['submit-button'].disabled, true);
+    ui.calls[0].success(successData());
+    assert.equal(ui.elements['submit-button'].disabled, false);
+    assert.equal(ui.elements.result.hidden, true);
+    assert.equal(ui.elements['current-pin'].textContent, '');
+    assert.match(ui.elements.status.textContent, /もう一度/);
+  }
 });
 
 test('editing either field clears a displayed PIN', () => {
-  for (const [field, event] of [['reservation-id', 'input'], ['site-id', 'change']]) {
+  for (const field of ['reservation-id', 'space-id']) {
     const ui = page();
     ui.submit();
     ui.calls[0].success(successData());
-    ui.elements[field].trigger(event);
+    ui.elements[field].trigger('input');
     assert.equal(ui.elements.result.hidden, true);
     assert.equal(ui.elements['current-pin'].textContent, '');
     assert.equal(ui.elements['space-name'].textContent, '');
@@ -164,14 +166,19 @@ test('RPC failures and malformed responses clear the UI without exposing excepti
   assert.equal(ui.elements['current-pin'].textContent, '');
 });
 
-test('invalid or unavailable configuration prevents lookup', () => {
+test('both values are required and reject overlength or control characters', () => {
   const ui = page();
-  for (const value of ['', '  ', 'x'.repeat(129)]) ui.submit(value);
+  for (const value of ['', '  ', 'x'.repeat(129), ' ' + 'x'.repeat(128), 'POC-\u0000OK', 'POC-\u007fOK', 'POC-\u0085OK', 'POC-\ud800']) ui.submit(value);
+  for (const value of ['', '  ', 'x'.repeat(65), ' ' + 'x'.repeat(64), 'POC-\u0001SPACE', 'POC-\u007fSPACE', 'POC-\u009fSPACE', 'POC-\udfff']) ui.submit('POC-OK', value);
   assert.equal(ui.calls.length, 0);
-  const empty = page({ sites: [] });
-  assert.equal(empty.elements['submit-button'].disabled, true);
+  ui.submit('x'.repeat(128), 's'.repeat(64));
+  assert.equal(ui.calls.length, 1);
+});
+
+test('missing GAS client shows a generic recoverable error', () => {
   const offline = page({ noGoogle: true });
   offline.submit();
   assert.equal(offline.elements['submit-button'].disabled, false);
   assert.equal(offline.elements.status.attributes.role, 'alert');
+  assert.doesNotMatch(offline.elements.status.textContent, /ReferenceError|google/);
 });

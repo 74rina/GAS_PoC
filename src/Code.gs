@@ -2,14 +2,6 @@
  * Google Sites用キーボックス確認PoC。秘密値・予約番号・PINはログに残さない。
  * 公開関数は doGet と lookupPins のみ。補助関数は末尾 _ で非公開にする。
  */
-const RESERVATION_SITES_ = Object.freeze([
-  { id: '1', label: 'ふれあい貸し会議室専用予約サイト' },
-  { id: '3', label: 'RoomKiosk' },
-  { id: '11', label: 'Spacee' },
-  { id: '12', label: 'スペースマーケット' },
-  { id: '13', label: 'インスタベース' }
-]);
-
 // 承認した接続先を完全一致で登録する。初期状態は未設定のため通信しない。
 // 例: mock: ['https://keybox-pins-poc.YOUR_SUBDOMAIN.workers.dev/api/v1/public/keybox_pins/lookup']
 // 実APIは契約確認と接続承認を得てから real に追加する。
@@ -19,7 +11,7 @@ const APPROVED_LOOKUP_URLS_ = Object.freeze({
 });
 
 const LOOKUP_MESSAGES_ = Object.freeze({
-  INVALID_INPUT: '予約サイトと予約番号を確認してください。',
+  INVALID_INPUT: '予約番号とスペースIDを確認してください。',
   NOT_FOUND: '予約情報を確認できませんでした。入力内容やご案内の確認可能時間をご確認ください。',
   RATE_LIMITED: '確認が集中しています。しばらく時間をおいてからお試しください。',
   CONFIG_ERROR: '現在、確認サービスを利用できません。管理者にお問い合わせください。',
@@ -28,12 +20,7 @@ const LOOKUP_MESSAGES_ = Object.freeze({
 });
 
 function doGet() {
-  const template = HtmlService.createTemplateFromFile('Index');
-  // force-printするJSONにHTMLの閉じタグを混入させない。秘密設定は渡さない。
-  template.siteOptionsJson = JSON.stringify(RESERVATION_SITES_)
-    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-  const output = template.evaluate()
+  const output = HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('キーボックスの暗証番号を確認')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 
@@ -45,8 +32,8 @@ function doGet() {
 }
 
 /** クライアントから呼び出す唯一のAPI中継。任意URLや認証情報は受け取らない。 */
-function lookupPins(siteId, reservationId) {
-  const input = validateInput_(siteId, reservationId);
+function lookupPins(reservationId, spaceId) {
+  const input = validateInput_(reservationId, spaceId);
   if (!input) return lookupError_('INVALID_INPUT');
 
   let config;
@@ -57,8 +44,9 @@ function lookupPins(siteId, reservationId) {
   }
   if (!config) return lookupError_('CONFIG_ERROR');
 
-  const url = config.url + '?site_id=' + encodeURIComponent(input.siteId)
-    + '&reservation_id_at_site=' + encodeURIComponent(input.reservationId);
+  // PoC用の契約。予約とスペースの一致・PIN開示可否は接続先APIが判断する。
+  const url = config.url + '?reservation_id=' + encodeURIComponent(input.reservationId)
+    + '&space_id=' + encodeURIComponent(input.spaceId);
   const headers = { Accept: 'application/json' };
 
   let response;
@@ -92,20 +80,21 @@ function lookupPins(siteId, reservationId) {
   }
 }
 
-function validateInput_(siteId, reservationId) {
-  if (typeof siteId !== 'string' || typeof reservationId !== 'string') return null;
-  if (siteId.length > 32 || reservationId.length > 128) return null;
-  const site = siteId.trim();
+function validateInput_(reservationId, spaceId) {
+  if (typeof reservationId !== 'string' || typeof spaceId !== 'string') return null;
+  if (reservationId.length > 128 || spaceId.length > 64) return null;
   const reservation = reservationId.trim();
-  if (!RESERVATION_SITES_.some(function (item) { return item.id === site; })) return null;
-  if (!reservation || /[\u0000-\u001f\u007f-\u009f]/.test(reservation)) return null;
+  const space = spaceId.trim();
+  if (!reservation || !space || /[\u0000-\u001f\u007f-\u009f]/.test(reservation)
+      || /[\u0000-\u001f\u007f-\u009f]/.test(space)) return null;
   // 不正なサロゲートでencodeURIComponentが例外になる入力も事前に除く。
   try {
     encodeURIComponent(reservation);
+    encodeURIComponent(space);
   } catch (_) {
     return null;
   }
-  return { siteId: site, reservationId: reservation };
+  return { reservationId: reservation, spaceId: space };
 }
 
 function getLookupConfig_() {

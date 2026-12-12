@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
 import { API_URL, createGas, response, sample } from './gas-harness.js';
 import worker from '../mock/worker.js';
 
@@ -23,29 +22,30 @@ test('GAS returns only approved fields, preserves zeroes and truncates previous 
   assert.equal(gas.calls.length, 1);
 });
 
-test('input types, site allowlist, lengths, controls and malformed Unicode fail before fetch', () => {
+test('reservation and space types, lengths, controls and malformed Unicode fail before fetch', () => {
   const gas = createGas();
-  for (const [site, reservation] of [
-    [1, 'POC-OK'], [null, 'POC-OK'], [{}, 'POC-OK'], ['2', 'POC-OK'], ['999', 'POC-OK'],
-    ['x'.repeat(33), 'POC-OK'], ['1', 123], ['1', null], ['1', []], ['1', {}],
-    ['1', ''], ['1', '   '], ['1', 'x'.repeat(129)], ['1', 'x\ny'], ['1', 'x\u0000y'],
-    ['1', 'x\u0085y'], ['1', '\ud800'],
+  for (const [reservation, space] of [
+    [123, 'POC-SPACE-001'], [null, 'POC-SPACE-001'], [{}, 'POC-SPACE-001'], [[], 'POC-SPACE-001'],
+    ['', 'POC-SPACE-001'], ['   ', 'POC-SPACE-001'], ['x'.repeat(129), 'POC-SPACE-001'],
+    ['x\ny', 'POC-SPACE-001'], ['x\u0000y', 'POC-SPACE-001'], ['x\u0085y', 'POC-SPACE-001'], ['\ud800', 'POC-SPACE-001'],
+    ['POC-OK', 123], ['POC-OK', null], ['POC-OK', []], ['POC-OK', {}],
+    ['POC-OK', ''], ['POC-OK', '   '], ['POC-OK', 'x'.repeat(65)],
+    ['POC-OK', 'x\ny'], ['POC-OK', 'x\u0000y'], ['POC-OK', 'x\u0085y'], ['POC-OK', '\ud800'],
   ]) {
-    assert.equal(gas.lookup(site, reservation).error.code, 'INVALID_INPUT');
+    assert.equal(gas.lookup(reservation, space).error.code, 'INVALID_INPUT');
   }
   assert.equal(gas.calls.length, 0);
 });
 
-test('confirmed sites and boundary input pass; query values are encoded without injection', () => {
+test('both inputs reach the API encoded without a reservation site parameter', () => {
   const gas = createGas();
-  for (const site of ['1', '3', '11', '12', '13']) assert.equal(gas.lookup(site).ok, true);
-  assert.equal(gas.lookup('1', 'x'.repeat(128)).ok, true);
-  assert.equal(gas.lookup(' 1 ', ' 予約 & site_id=2/#?+ ').ok, true);
+  assert.equal(gas.lookup('x'.repeat(128), 'x'.repeat(64)).ok, true);
+  assert.equal(gas.lookup(' 予約 & space_id=other/#?+ ', ' 空間 & reservation_id=other/#?+ ').ok, true);
   const url = new URL(gas.calls.at(-1).url);
   assert.equal(url.origin + url.pathname, API_URL);
-  assert.deepEqual([...url.searchParams.keys()], ['site_id', 'reservation_id_at_site']);
-  assert.equal(url.searchParams.get('site_id'), '1');
-  assert.equal(url.searchParams.get('reservation_id_at_site'), '予約 & site_id=2/#?+');
+  assert.deepEqual([...url.searchParams.keys()], ['reservation_id', 'space_id']);
+  assert.equal(url.searchParams.get('reservation_id'), '予約 & space_id=other/#?+');
+  assert.equal(url.searchParams.get('space_id'), '空間 & reservation_id=other/#?+');
 });
 
 test('unconfigured deployment and real mode are closed by default', () => {
@@ -145,15 +145,14 @@ test('malformed JSON, oversized responses and invalid response shapes are reject
   assert.deepEqual(createGas({ fetch: () => response(200, noHistory) }).lookup().data.previous_pins, []);
 });
 
-test('doGet exposes only site choices and uses default framing unless explicitly enabled', () => {
+test('doGet serves static HTML without lookup data and uses default framing unless explicitly enabled', () => {
   const gas = createGas({ properties: { KAIGIWEB_API_TOKEN: 'private-test-token' } });
   gas.doGet();
-  assert.equal(gas.html.templateName, 'Index');
+  assert.equal(gas.html.fileName, 'Index');
   assert.equal(gas.html.frameMode, null);
   assert.deepEqual(gas.html.meta, [['viewport', 'width=device-width, initial-scale=1']]);
-  const sites = JSON.parse(gas.template.siteOptionsJson);
-  assert.deepEqual(sites.map(site => site.id), ['1', '3', '11', '12', '13']);
-  assert.doesNotMatch(gas.template.siteOptionsJson, /private-test-token|workers\.dev/);
+  assert.equal(gas.calls.length, 0);
+  assert.doesNotMatch(JSON.stringify(gas.html), /private-test-token|workers\.dev|POC-OK|POC-SPACE/);
   const embedded = createGas({ properties: { ALLOW_IFRAME_EMBEDDING: 'true' } });
   embedded.doGet();
   assert.equal(embedded.html.frameMode, 'ALLOWALL');
@@ -162,30 +161,52 @@ test('doGet exposes only site choices and uses default framing unless explicitly
   assert.equal(uppercase.html.frameMode, null);
 });
 
-test('bootstrap JSON escapes markup even if a label is edited later', () => {
-  const gas = createGas();
-  vm.runInContext(`RESERVATION_SITES_[0].label = '</script><script>alert(1)</script>&\\u2028\\u2029';`, gas.context);
-  gas.doGet();
-  assert.doesNotMatch(gas.template.siteOptionsJson, /<|>|&|\u2028|\u2029/);
-  assert.equal(JSON.parse(gas.template.siteOptionsJson)[0].label, '</script><script>alert(1)</script>&\u2028\u2029');
+test('the API decides reservation-space matches and mismatches return the same generic 404', async () => {
+  const errors = [];
+  for (const [reservation, space] of [
+    ['POC-OK', 'POC-SPACE-002'], ['POC-OK-2', 'POC-SPACE-001'],
+    ['POC-OK', 'UNKNOWN-SPACE'], ['UNKNOWN-RESERVATION', 'POC-SPACE-001'],
+  ]) {
+    const url = new URL(API_URL);
+    url.searchParams.set('reservation_id', reservation);
+    url.searchParams.set('space_id', space);
+    const reply = worker.fetch(new Request(url));
+    assert.equal(reply.status, 404);
+    const body = await reply.text();
+    const gas = createGas({ fetch: requestUrl => {
+      assert.equal(requestUrl, url.href);
+      return response(reply.status, body, true);
+    } });
+    errors.push(gas.lookup(reservation, space));
+    assert.equal(gas.calls.length, 1);
+  }
+  for (const error of errors) {
+    assert.equal(error.error.code, 'NOT_FOUND');
+    assert.deepEqual(error, errors[0]);
+  }
 });
 
 test('local Worker contract is accepted by GAS relay; this is not external HTTPS or GAS E2E', async () => {
-  for (const [reservation, expected] of [
-    ['POC-OK', true], ['POC-NOT-FOUND', 'NOT_FOUND'], ['POC-RATE-LIMIT', 'RATE_LIMITED'],
-    ['POC-SERVER-ERROR', 'UPSTREAM_ERROR'], ['POC-INVALID-JSON', 'UPSTREAM_ERROR'], ['POC-INVALID-DATA', 'UPSTREAM_ERROR'],
+  for (const [reservation, space, expected] of [
+    ['POC-OK', 'POC-SPACE-001', true], ['POC-OK-2', 'POC-SPACE-002', true],
+    ['POC-NOT-FOUND', 'POC-SPACE-001', 'NOT_FOUND'], ['POC-RATE-LIMIT', 'POC-SPACE-001', 'RATE_LIMITED'],
+    ['POC-SERVER-ERROR', 'POC-SPACE-001', 'UPSTREAM_ERROR'], ['POC-INVALID-JSON', 'POC-SPACE-001', 'UPSTREAM_ERROR'],
+    ['POC-INVALID-DATA', 'POC-SPACE-001', 'UPSTREAM_ERROR'],
   ]) {
     const url = new URL(API_URL);
-    url.searchParams.set('site_id', '1');
-    url.searchParams.set('reservation_id_at_site', reservation);
+    url.searchParams.set('reservation_id', reservation);
+    url.searchParams.set('space_id', space);
     const reply = worker.fetch(new Request(url));
     const body = await reply.text();
     const gas = createGas({ fetch: requestUrl => {
       assert.equal(requestUrl, url.href);
       return response(reply.status, body, true);
     } });
-    const result = gas.lookup('1', reservation);
+    const result = gas.lookup(reservation, space);
     assert.equal(result.ok ? result.ok : result.error.code, expected);
-    if (result.ok) assert.equal(result.data.previous_pins.length, 2);
+    if (result.ok) {
+      assert.equal(result.data.current_pin.pin, reservation === 'POC-OK' ? '0123' : '0099');
+      assert.ok(result.data.previous_pins.length <= 2);
+    }
   }
 });

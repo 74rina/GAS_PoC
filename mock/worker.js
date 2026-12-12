@@ -1,11 +1,20 @@
 /**
  * 架空データだけを返す独立したAPI。実予約・実PINを追加しないこと。
- * site_idはkaigiwebの定数に合わせる（Googleカレンダーの2は対象外）。
+ * 実システムのAPI仕様・予約情報・スペース情報を表すものではない。
  */
-export const MOCK_SITE_IDS = Object.freeze(['1', '3', '11', '12', '13']);
-
 const LOOKUP_PATH = '/api/v1/public/keybox_pins/lookup';
 const MAX_RESERVATION_LENGTH = 128;
+const MAX_SPACE_LENGTH = 64;
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
+const RESERVATION_SPACES = new Map([
+  ['POC-OK', 'POC-SPACE-001'],
+  ['POC-OK-2', 'POC-SPACE-002'],
+  ['POC-NOT-FOUND', 'POC-SPACE-001'],
+  ['POC-RATE-LIMIT', 'POC-SPACE-001'],
+  ['POC-SERVER-ERROR', 'POC-SPACE-001'],
+  ['POC-INVALID-JSON', 'POC-SPACE-001'],
+  ['POC-INVALID-DATA', 'POC-SPACE-001'],
+]);
 const RESPONSE_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -23,25 +32,36 @@ function error(code, status, extraHeaders) {
   return json({ error: { code } }, status, extraHeaders);
 }
 
+function isValidId(value, maxLength) {
+  return (
+    typeof value === 'string' &&
+    value.length <= maxLength &&
+    value.trim().length > 0 &&
+    !CONTROL_CHARACTERS.test(value)
+  );
+}
+
 function lookup(request) {
   const url = new URL(request.url);
   if (url.pathname !== LOOKUP_PATH) return error('NOT_FOUND', 404);
   if (request.method !== 'GET') return error('METHOD_NOT_ALLOWED', 405, { Allow: 'GET' });
 
-  const siteIds = url.searchParams.getAll('site_id');
-  const reservationIds = url.searchParams.getAll('reservation_id_at_site');
-  const siteId = siteIds[0];
-  const reservationId = (reservationIds[0] || '').trim();
+  const reservationIds = url.searchParams.getAll('reservation_id');
+  const spaceIds = url.searchParams.getAll('space_id');
   if (
-    siteIds.length !== 1 ||
+    url.searchParams.has('site_id') ||
+    url.searchParams.has('reservation_id_at_site') ||
     reservationIds.length !== 1 ||
-    !MOCK_SITE_IDS.includes(siteId) ||
-    !reservationId ||
-    reservationId.length > MAX_RESERVATION_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(reservationId)
+    spaceIds.length !== 1 ||
+    !isValidId(reservationIds[0], MAX_RESERVATION_LENGTH) ||
+    !isValidId(spaceIds[0], MAX_SPACE_LENGTH)
   ) {
     return error('INVALID_INPUT', 422);
   }
+
+  const reservationId = reservationIds[0].trim();
+  const spaceId = spaceIds[0].trim();
+  if (RESERVATION_SPACES.get(reservationId) !== spaceId) return error('NOT_FOUND', 404);
 
   switch (reservationId) {
     case 'POC-OK':
@@ -54,6 +74,12 @@ function lookup(request) {
           { pin: '0789', valid_from: '2026-10-01' },
           { pin: '0987', valid_from: '2026-09-01' },
         ],
+      });
+    case 'POC-OK-2':
+      return json({
+        space_name: 'PoC用会議室2（架空）',
+        current_pin: { pin: '0099', valid_from: '2026-12-01' },
+        previous_pins: [],
       });
     case 'POC-RATE-LIMIT':
       return error('RATE_LIMITED', 429, { 'Retry-After': '60' });
