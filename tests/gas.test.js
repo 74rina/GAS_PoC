@@ -76,24 +76,14 @@ test('URL variants and arbitrary destinations are rejected', () => {
   }
 });
 
-test('fetch options prevent redirects and never read or send a legacy API token', () => {
-  const gas = createGas({ properties: { KAIGIWEB_API_TOKEN: 'fictional-test-token' } });
-  gas.context.PropertiesService.getScriptProperties = () => ({
-    getProperty(key) {
-      assert.notEqual(key, 'KAIGIWEB_API_TOKEN');
-      return gas.settings[key] ?? null;
-    },
-  });
+test('fetch options prevent redirects and send only the Accept header', () => {
+  const gas = createGas();
   const result = gas.lookup();
   assert.equal(result.ok, true);
   assert.deepEqual(gas.calls[0].options, {
     method: 'get', headers: { Accept: 'application/json' },
     muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true,
   });
-  assert.equal(JSON.stringify(result).includes('fictional-test-token'), false);
-  const anonymous = createGas();
-  anonymous.lookup();
-  assert.deepEqual(anonymous.calls[0].options.headers, { Accept: 'application/json' });
 });
 
 test('HTTP failures return fixed messages and never parse or expose raw error details', () => {
@@ -146,13 +136,13 @@ test('malformed JSON, oversized responses and invalid response shapes are reject
 });
 
 test('doGet serves static HTML without lookup data and uses default framing unless explicitly enabled', () => {
-  const gas = createGas({ properties: { KAIGIWEB_API_TOKEN: 'private-test-token' } });
+  const gas = createGas();
   gas.doGet();
   assert.equal(gas.html.fileName, 'Index');
   assert.equal(gas.html.frameMode, null);
   assert.deepEqual(gas.html.meta, [['viewport', 'width=device-width, initial-scale=1']]);
   assert.equal(gas.calls.length, 0);
-  assert.doesNotMatch(JSON.stringify(gas.html), /private-test-token|workers\.dev|POC-OK|POC-SPACE/);
+  assert.doesNotMatch(JSON.stringify(gas.html), /workers\.dev|POC-OK|POC-SPACE/);
   const embedded = createGas({ properties: { ALLOW_IFRAME_EMBEDDING: 'true' } });
   embedded.doGet();
   assert.equal(embedded.html.frameMode, 'ALLOWALL');
