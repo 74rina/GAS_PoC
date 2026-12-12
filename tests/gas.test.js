@@ -63,7 +63,7 @@ test('unconfigured deployment and real mode are closed by default', () => {
   assert.equal(approved.lookup().ok, true);
 });
 
-test('URL variants, arbitrary destinations and header injection are rejected', () => {
+test('URL variants and arbitrary destinations are rejected', () => {
   for (const url of [
     API_URL.replace('https:', 'http:'), API_URL + '?x=1', API_URL + '#fragment', API_URL + '/',
     API_URL.replace('example.workers.dev', 'example.workers.dev.evil.test'),
@@ -74,18 +74,20 @@ test('URL variants, arbitrary destinations and header injection are rejected', (
     assert.equal(gas.lookup().error.code, 'CONFIG_ERROR');
     assert.equal(gas.calls.length, 0);
   }
-  for (const token of ['secret\r\nX-Test: evil', 'secret value', 'x'.repeat(4097)]) {
-    const gas = createGas({ properties: { KAIGIWEB_API_TOKEN: token } });
-    assert.equal(gas.lookup().error.code, 'CONFIG_ERROR');
-    assert.equal(gas.calls.length, 0);
-  }
 });
 
-test('fetch options prevent redirects and send optional system token only to API', () => {
+test('fetch options prevent redirects and never read or send a legacy API token', () => {
   const gas = createGas({ properties: { KAIGIWEB_API_TOKEN: 'fictional-test-token' } });
+  gas.context.PropertiesService.getScriptProperties = () => ({
+    getProperty(key) {
+      assert.notEqual(key, 'KAIGIWEB_API_TOKEN');
+      return gas.settings[key] ?? null;
+    },
+  });
   const result = gas.lookup();
+  assert.equal(result.ok, true);
   assert.deepEqual(gas.calls[0].options, {
-    method: 'get', headers: { Accept: 'application/json', Authorization: 'Bearer fictional-test-token' },
+    method: 'get', headers: { Accept: 'application/json' },
     muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true,
   });
   assert.equal(JSON.stringify(result).includes('fictional-test-token'), false);

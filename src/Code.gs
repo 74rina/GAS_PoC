@@ -60,7 +60,6 @@ function lookupPins(siteId, reservationId) {
   const url = config.url + '?site_id=' + encodeURIComponent(input.siteId)
     + '&reservation_id_at_site=' + encodeURIComponent(input.reservationId);
   const headers = { Accept: 'application/json' };
-  if (config.token) headers.Authorization = 'Bearer ' + config.token;
 
   let response;
   try {
@@ -118,10 +117,7 @@ function getLookupConfig_() {
   if (typeof url !== 'string'
       || !/^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\/api\/v1\/public\/keybox_pins\/lookup$/.test(url)
       || APPROVED_LOOKUP_URLS_[mode].indexOf(url) === -1) return null;
-  const token = props.getProperty('KAIGIWEB_API_TOKEN') || '';
-  // Bearerは検証候補。新APIの正式な認証仕様は接続時に照合する。
-  if (typeof token !== 'string' || token.length > 4096 || /[\s\u0000-\u001f\u007f-\u009f]/.test(token)) return null;
-  return { url: url, token: token };
+  return { url: url };
 }
 
 function sanitizeLookupResponse_(body) {
