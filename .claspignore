@@ -1,0 +1,5 @@
+# Paths are relative to rootDir (src), not the repository root.
+**/**
+!Code.gs
+!Index.html
+!appsscript.json

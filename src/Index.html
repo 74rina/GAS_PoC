@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>キーボックスの暗証番号確認</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #263d42;
+        --muted: #586d70;
+        --accent: #17695f;
+        --border: #dce4df;
+        --surface: #fffefa;
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body {
+        margin: 0;
+        background: #f5f6f0;
+        color: var(--ink);
+        font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans JP", sans-serif;
+        overflow-wrap: anywhere;
+      }
+      main { width: min(100%, 680px); margin: 0 auto; padding: 32px 20px; }
+      .eyebrow { margin: 0 0 12px; color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+      h1 { margin: 0; font-size: clamp(24px, 5vw, 30px); line-height: 1.5; letter-spacing: .02em; }
+      .intro { margin: 12px 0 24px; color: var(--muted); font-size: 15px; }
+      .card { padding: 28px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: 0 6px 24px #203d3610; }
+      .field + .field { margin-top: 22px; }
+      label { display: block; margin-bottom: 8px; font-size: 15px; font-weight: 700; }
+      select, input, button { font: inherit; }
+      select, input {
+        width: 100%; min-height: 50px; padding: 11px 13px; border: 1px solid #a6b6b0;
+        border-radius: 8px; background: #fff; color: var(--ink); font-size: 16px;
+      }
+      input::placeholder { color: #748381; }
+      :focus-visible { outline: 3px solid #5fa99b; outline-offset: 3px; }
+      .hint { margin: 7px 0 0; color: var(--muted); font-size: 13px; }
+      .submit {
+        width: 100%; min-height: 52px; margin-top: 26px; padding: 12px 18px;
+        border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer;
+      }
+      .submit:hover:not(:disabled) { background: #11564d; }
+      .submit:disabled { background: #708a84; cursor: wait; }
+      .status { margin: 18px 0 0; padding: 12px 14px; border-radius: 8px; background: #edf4ef; font-size: 14px; }
+      .status.error { color: #8c302a; background: #fff0ed; }
+      .result { margin-top: 24px; }
+      .result-heading { margin: 0; color: var(--accent); font-size: 13px; font-weight: 700; }
+      h2 { margin: 4px 0 20px; font-size: 20px; line-height: 1.6; }
+      .pin-panel { padding: 20px; border: 1px solid #c7ddd2; border-radius: 12px; background: #f0f6ef; text-align: center; }
+      .pin-label { margin: 0; font-size: 14px; font-weight: 700; }
+      .pin { display: block; margin: 4px 0; font-size: clamp(32px, 8vw, 44px); font-weight: 700; line-height: 1.5; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+      .valid-from { margin: 0; color: var(--muted); font-size: 13px; }
+      .previous-toggle { width: 100%; min-height: 48px; margin-top: 18px; padding: 10px; border: 1px solid #b9c9c1; border-radius: 8px; color: var(--accent); background: #fffefa; font-size: 14px; font-weight: 700; cursor: pointer; }
+      .previous { margin-top: 16px; }
+      .previous-intro { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+      .previous-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+      .previous-item { padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; }
+      .previous-pin { display: block; font-size: 24px; font-weight: 700; letter-spacing: .1em; font-variant-numeric: tabular-nums; }
+      .previous-date { display: block; color: var(--muted); font-size: 13px; }
+      .privacy { margin: 16px 0 0; color: var(--muted); font-size: 12px; }
+      .footnote { margin: 20px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+      @media (max-width: 420px) {
+        main { padding: 24px 14px; }
+        .card { padding: 22px 18px; border-radius: 14px; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .submit, .previous-toggle { transition: background-color 120ms ease; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">ふれあい貸し会議室 · 接続検証用</p>
+        <h1>キーボックスの<br>暗証番号確認</h1>
+        <p class="intro">ご予約のサイトと予約番号を入力してください。</p>
+      </header>
+      <section class="card" aria-label="予約情報の入力">
+        <form id="lookup-form">
+          <div class="field">
+            <label for="site-id">予約サイト</label>
+            <select id="site-id" name="siteId" required>
+              <option value="">選択してください</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="reservation-id">予約番号</label>
+            <input id="reservation-id" name="reservationId" type="text" maxlength="128" required
+              placeholder="予約番号を入力" autocomplete="off" autocapitalize="off" spellcheck="false"
+              aria-describedby="reservation-hint">
+            <p id="reservation-hint" class="hint">予約確定メッセージに記載の番号を入力してください。</p>
+          </div>
+          <button id="submit-button" class="submit" type="submit">暗証番号を確認する</button>
+        </form>
+        <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+      </section>
+      <section id="result" class="card result" aria-label="暗証番号の確認結果" hidden>
+        <p class="result-heading">ご予約の会議室</p>
+        <h2 id="space-name"></h2>
+        <div class="pin-panel">
+          <p class="pin-label">現在有効な暗証番号</p>
+          <strong id="current-pin" class="pin"></strong>
+          <p id="current-valid-from" class="valid-from"></p>
+        </div>
+        <button id="previous-toggle" class="previous-toggle" type="button" aria-expanded="false"
+          aria-controls="previous-pins" hidden>開錠できない場合</button>
+        <div id="previous-pins" class="previous" hidden>
+          <p class="previous-intro">番号の切り替え前の場合は、次の暗証番号をお試しください。</p>
+          <ul id="previous-list" class="previous-list"></ul>
+        </div>
+        <p class="privacy">暗証番号を第三者に共有しないでください。確認後は画面を閉じてください。</p>
+      </section>
+      <p class="footnote">この画面は架空の予約データを使った動作確認用です。</p>
+    </main>
+    <script type="application/json" id="site-options"><?!= siteOptionsJson ?></script>
+    <script>
+      (function () {
+        'use strict';
+
+        var form = document.getElementById('lookup-form');
+        var siteInput = document.getElementById('site-id');
+        var reservationInput = document.getElementById('reservation-id');
+        var submitButton = document.getElementById('submit-button');
+        var status = document.getElementById('status');
+        var result = document.getElementById('result');
+        var spaceName = document.getElementById('space-name');
+        var currentPin = document.getElementById('current-pin');
+        var currentValidFrom = document.getElementById('current-valid-from');
+        var previousToggle = document.getElementById('previous-toggle');
+        var previousSection = document.getElementById('previous-pins');
+        var previousList = document.getElementById('previous-list');
+        var previousPins = [];
+        var allowedSites = [];
+        var revision = 0;
+        var busy = false;
+        var unavailableMessage = '現在、暗証番号を確認できません。時間をおいて、もう一度お試しください。';
+        var errorMessages = {
+          INVALID_INPUT: '予約サイトと予約番号を確認してください。',
+          NOT_FOUND: '暗証番号を確認できませんでした。予約内容や確認できる時間をご確認ください。',
+          RATE_LIMITED: '確認の回数が多くなっています。しばらく時間をおいて、もう一度お試しください。',
+          CONFIG_ERROR: unavailableMessage,
+          UPSTREAM_ERROR: unavailableMessage,
+          NETWORK_ERROR: '通信できませんでした。時間をおいて、もう一度お試しください。'
+        };
+
+        function showStatus(message, isError) {
+          status.textContent = message;
+          status.hidden = !message;
+          status.classList.toggle('error', Boolean(isError));
+          status.setAttribute('role', isError ? 'alert' : 'status');
+          status.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+        }
+
+        function setBusy(value) {
+          busy = value;
+          submitButton.disabled = value;
+          submitButton.textContent = value ? '確認しています…' : '暗証番号を確認する';
+          form.setAttribute('aria-busy', String(value));
+        }
+
+        function clearResult() {
+          result.hidden = true;
+          spaceName.textContent = '';
+          currentPin.textContent = '';
+          currentValidFrom.textContent = '';
+          previousPins = [];
+          previousList.replaceChildren();
+          previousToggle.hidden = true;
+          previousToggle.textContent = '開錠できない場合';
+          previousToggle.setAttribute('aria-expanded', 'false');
+          previousSection.hidden = true;
+        }
+
+        function inputChanged() {
+          revision += 1;
+          clearResult();
+          showStatus(busy ? '入力を変更しました。通信が終わったら、もう一度確認してください。' : '', false);
+        }
+
+        function validPin(item) {
+          return item && typeof item.pin === 'string' && item.pin.length > 0 &&
+            typeof item.valid_from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.valid_from);
+        }
+
+        function renderResult(data) {
+          if (!data || typeof data.space_name !== 'string' || !data.space_name.trim() ||
+              !validPin(data.current_pin) || !Array.isArray(data.previous_pins) ||
+              !data.previous_pins.every(validPin)) {
+            showStatus(unavailableMessage, true);
+            return;
+          }
+          spaceName.textContent = data.space_name;
+          currentPin.textContent = data.current_pin.pin;
+          currentValidFrom.textContent = '有効開始日：' + data.current_pin.valid_from;
+          previousPins = data.previous_pins.slice(0, 2);
+          previousToggle.hidden = previousPins.length === 0;
+          result.hidden = false;
+          showStatus('暗証番号を確認しました。', false);
+        }
+
+        previousToggle.addEventListener('click', function () {
+          var expanding = previousSection.hidden;
+          previousList.replaceChildren();
+          if (expanding) {
+            previousPins.forEach(function (item) {
+              var row = document.createElement('li');
+              var pin = document.createElement('span');
+              var date = document.createElement('span');
+              row.className = 'previous-item';
+              pin.className = 'previous-pin';
+              date.className = 'previous-date';
+              pin.textContent = item.pin;
+              date.textContent = '有効開始日：' + item.valid_from;
+              row.appendChild(pin);
+              row.appendChild(date);
+              previousList.appendChild(row);
+            });
+          }
+          previousSection.hidden = !expanding;
+          previousToggle.setAttribute('aria-expanded', String(expanding));
+          previousToggle.textContent = expanding ? '以前の暗証番号を閉じる' : '開錠できない場合';
+        });
+
+        siteInput.addEventListener('change', inputChanged);
+        reservationInput.addEventListener('input', inputChanged);
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (busy) return;
+          clearResult();
+          var siteId = siteInput.value;
+          var reservationId = reservationInput.value.trim();
+          if (!allowedSites.some(function (site) { return site.id === siteId; }) ||
+              !reservationId || reservationId.length > 128) {
+            showStatus(errorMessages.INVALID_INPUT, true);
+            return;
+          }
+          setBusy(true);
+          showStatus('予約情報を確認しています…', false);
+          var submittedRevision = revision;
+
+          function finish() {
+            setBusy(false);
+            if (submittedRevision !== revision) {
+              showStatus('入力を変更しました。もう一度、暗証番号を確認してください。', false);
+              return false;
+            }
+            return true;
+          }
+
+          try {
+            google.script.run
+              .withSuccessHandler(function (response) {
+                if (!finish()) return;
+                if (response && response.ok === true) {
+                  renderResult(response.data);
+                } else {
+                  var code = response && response.error && response.error.code;
+                  showStatus(Object.prototype.hasOwnProperty.call(errorMessages, code) ? errorMessages[code] : unavailableMessage, true);
+                }
+              })
+              .withFailureHandler(function () {
+                if (finish()) showStatus(errorMessages.NETWORK_ERROR, true);
+              })
+              .lookupPins(siteId, reservationId);
+          } catch (error) {
+            if (finish()) showStatus(errorMessages.NETWORK_ERROR, true);
+          }
+        });
+
+        try {
+          var sites = JSON.parse(document.getElementById('site-options').textContent);
+          if (!Array.isArray(sites) || !sites.length || !sites.every(function (site) {
+            return site && typeof site.id === 'string' && site.id && typeof site.label === 'string' && site.label;
+          })) throw new Error('Invalid site options');
+          allowedSites = sites;
+          sites.forEach(function (site) {
+            var option = document.createElement('option');
+            option.value = site.id;
+            option.textContent = site.label;
+            siteInput.appendChild(option);
+          });
+        } catch (error) {
+          submitButton.disabled = true;
+          showStatus(unavailableMessage, true);
+        }
+      })();
+    </script>
+  </body>
+</html>
