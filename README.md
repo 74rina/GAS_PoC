@@ -114,7 +114,7 @@ curl --get 'http://127.0.0.1:8787/api/v1/public/keybox_pins/lookup' \
   --data-urlencode 'reservation_id_at_site=POC-OK'
 ```
 
-### APIの公開（任意）
+### APIの公開
 
 外部HTTPS疎通を確認するため、Cloudflare Workers にモックAPIをデプロイする。
 
