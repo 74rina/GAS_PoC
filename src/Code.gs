@@ -3,12 +3,8 @@
  * 公開関数は doGet と lookupPins のみ。補助関数は末尾 _ で非公開にする。
  */
 // 承認した接続先を完全一致で登録する。初期状態は未設定のため通信しない。
-// 例: mock: ['https://keybox-pins-poc.YOUR_SUBDOMAIN.workers.dev/api/v1/public/keybox_pins/lookup']
-// 実APIは契約確認と接続承認を得てから real に追加する。
-const APPROVED_LOOKUP_URLS_ = Object.freeze({
-  mock: Object.freeze([]),
-  real: Object.freeze([])
-});
+// 実APIの仕様確定後、接続を承認したURLを追加する。
+const APPROVED_LOOKUP_URLS_ = Object.freeze([]);
 
 const LOOKUP_MESSAGES_ = Object.freeze({
   INVALID_INPUT: '予約番号とスペースIDを確認してください。',
@@ -44,7 +40,7 @@ function lookupPins(reservationId, spaceId) {
   }
   if (!config) return lookupError_('CONFIG_ERROR');
 
-  // PoC用の契約。予約とスペースの一致・PIN開示可否は接続先APIが判断する。
+  // 実API接続時の仮定。予約とスペースの一致・PIN開示可否は接続先APIが判断する。
   const url = config.url + '?reservation_id=' + encodeURIComponent(input.reservationId)
     + '&space_id=' + encodeURIComponent(input.spaceId);
   const headers = { Accept: 'application/json' };
@@ -99,13 +95,11 @@ function validateInput_(reservationId, spaceId) {
 
 function getLookupConfig_() {
   const props = PropertiesService.getScriptProperties();
-  const mode = props.getProperty('LOOKUP_API_MODE') || 'mock';
-  if (mode !== 'mock' && mode !== 'real') return null;
   const url = props.getProperty('LOOKUP_API_URL');
   // 完全一致の許可リストに加え、認証情報、クエリ、フラグメント、非HTTPSを拒否する。
   if (typeof url !== 'string'
       || !/^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\/api\/v1\/public\/keybox_pins\/lookup$/.test(url)
-      || APPROVED_LOOKUP_URLS_[mode].indexOf(url) === -1) return null;
+      || APPROVED_LOOKUP_URLS_.indexOf(url) === -1) return null;
   return { url: url };
 }
 

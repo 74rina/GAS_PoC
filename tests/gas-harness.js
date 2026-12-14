@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-export const API_URL = 'https://keybox-pins-poc.example.workers.dev/api/v1/public/keybox_pins/lookup';
+export const API_URL = 'https://api.example.test/api/v1/public/keybox_pins/lookup';
 const source = readFileSync(new URL('../src/Code.gs', import.meta.url), 'utf8');
 
 /** GASサービスだけをスタブ化。許可URLの追加はVM内の試験用ソースに限定する。 */
-export function createGas({ properties = {}, fetch, approveMock = true, approveReal = false } = {}) {
+export function createGas({ properties = {}, fetch, approveUrl = true } = {}) {
   const calls = [];
   const settings = { LOOKUP_API_URL: API_URL, ...properties };
   const html = { title: null, meta: [], frameMode: null };
@@ -31,8 +31,10 @@ export function createGas({ properties = {}, fetch, approveMock = true, approveR
     Logger: { log() { throw new Error('Unexpected logging'); } },
   });
   let testSource = source;
-  if (approveMock) testSource = testSource.replace('mock: Object.freeze([])', `mock: Object.freeze([${JSON.stringify(API_URL)}])`);
-  if (approveReal) testSource = testSource.replace('real: Object.freeze([])', `real: Object.freeze([${JSON.stringify(API_URL)}])`);
+  if (approveUrl) testSource = testSource.replace(
+    'const APPROVED_LOOKUP_URLS_ = Object.freeze([]);',
+    `const APPROVED_LOOKUP_URLS_ = Object.freeze([${JSON.stringify(API_URL)}]);`
+  );
   vm.runInContext(testSource, context, { filename: 'Code.gs' });
   return {
     lookup: (reservation = 'POC-OK', space = 'POC-SPACE-001') => JSON.parse(JSON.stringify(context.lookupPins(reservation, space))),

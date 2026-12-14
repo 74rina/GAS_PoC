@@ -17,12 +17,9 @@
     "clasp:version": "clasp create-version",
     "clasp:deploy": "clasp create-deployment",
     "clasp:update": "clasp update-deployment",
-    "clasp:deployments": "clasp list-deployments",
-    "mock:dev": "wrangler dev --config mock/wrangler.jsonc",
-    "mock:deploy": "wrangler deploy --config mock/wrangler.jsonc"
+    "clasp:deployments": "clasp list-deployments"
   },
   "devDependencies": {
-    "@google/clasp": "3.4.1",
-    "wrangler": "4.173.1"
+    "@google/clasp": "3.4.1"
   }
 }

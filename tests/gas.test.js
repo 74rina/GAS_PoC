@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { API_URL, createGas, response, sample } from './gas-harness.js';
-import worker from '../mock/worker.js';
 
 test('GAS returns only approved fields, preserves zeroes and truncates previous PINs', () => {
   const data = sample();
@@ -48,25 +47,26 @@ test('both inputs reach the API encoded without a reservation site parameter', (
   assert.equal(url.searchParams.get('space_id'), '空間 & reservation_id=other/#?+');
 });
 
-test('unconfigured deployment and real mode are closed by default', () => {
+test('missing and unapproved API URLs fail without fetching', () => {
   for (const options of [
-    { approveMock: false },
+    { approveUrl: false },
+    { properties: { LOOKUP_API_URL: null } },
+    { properties: { LOOKUP_API_URL: undefined } },
     { properties: { LOOKUP_API_URL: '' } },
-    { properties: { LOOKUP_API_MODE: 'real' } },
-    { properties: { LOOKUP_API_MODE: 'unknown' } },
   ]) {
     const gas = createGas(options);
     assert.equal(gas.lookup().error.code, 'CONFIG_ERROR');
     assert.equal(gas.calls.length, 0);
   }
-  const approved = createGas({ properties: { LOOKUP_API_MODE: 'real' }, approveReal: true });
+  const approved = createGas();
   assert.equal(approved.lookup().ok, true);
+  assert.equal(approved.calls.length, 1);
 });
 
 test('URL variants and arbitrary destinations are rejected', () => {
   for (const url of [
     API_URL.replace('https:', 'http:'), API_URL + '?x=1', API_URL + '#fragment', API_URL + '/',
-    API_URL.replace('example.workers.dev', 'example.workers.dev.evil.test'),
+    API_URL.replace('api.example.test', 'api.example.test.evil.test'),
     API_URL.replace('https://', 'https://user:pass@'), 'https://127.0.0.1/api/v1/public/keybox_pins/lookup',
     'https://evil.example.test/api/v1/public/keybox_pins/lookup',
   ]) {
@@ -136,67 +136,19 @@ test('malformed JSON, oversized responses and invalid response shapes are reject
 });
 
 test('doGet serves static HTML without lookup data and uses default framing unless explicitly enabled', () => {
-  const gas = createGas();
+  const gas = createGas({ approveUrl: false, properties: { LOOKUP_API_URL: null } });
   gas.doGet();
   assert.equal(gas.html.fileName, 'Index');
   assert.equal(gas.html.frameMode, null);
   assert.deepEqual(gas.html.meta, [['viewport', 'width=device-width, initial-scale=1']]);
   assert.equal(gas.calls.length, 0);
-  assert.doesNotMatch(JSON.stringify(gas.html), /workers\.dev|POC-OK|POC-SPACE/);
+  assert.doesNotMatch(JSON.stringify(gas.html), /api\.example\.test|POC-OK|POC-SPACE/);
+  assert.equal(gas.lookup().error.code, 'CONFIG_ERROR');
+  assert.equal(gas.calls.length, 0);
   const embedded = createGas({ properties: { ALLOW_IFRAME_EMBEDDING: 'true' } });
   embedded.doGet();
   assert.equal(embedded.html.frameMode, 'ALLOWALL');
   const uppercase = createGas({ properties: { ALLOW_IFRAME_EMBEDDING: 'TRUE' } });
   uppercase.doGet();
   assert.equal(uppercase.html.frameMode, null);
-});
-
-test('the API decides reservation-space matches and mismatches return the same generic 404', async () => {
-  const errors = [];
-  for (const [reservation, space] of [
-    ['POC-OK', 'POC-SPACE-002'], ['POC-OK-2', 'POC-SPACE-001'],
-    ['POC-OK', 'UNKNOWN-SPACE'], ['UNKNOWN-RESERVATION', 'POC-SPACE-001'],
-  ]) {
-    const url = new URL(API_URL);
-    url.searchParams.set('reservation_id', reservation);
-    url.searchParams.set('space_id', space);
-    const reply = worker.fetch(new Request(url));
-    assert.equal(reply.status, 404);
-    const body = await reply.text();
-    const gas = createGas({ fetch: requestUrl => {
-      assert.equal(requestUrl, url.href);
-      return response(reply.status, body, true);
-    } });
-    errors.push(gas.lookup(reservation, space));
-    assert.equal(gas.calls.length, 1);
-  }
-  for (const error of errors) {
-    assert.equal(error.error.code, 'NOT_FOUND');
-    assert.deepEqual(error, errors[0]);
-  }
-});
-
-test('local Worker contract is accepted by GAS relay; this is not external HTTPS or GAS E2E', async () => {
-  for (const [reservation, space, expected] of [
-    ['POC-OK', 'POC-SPACE-001', true], ['POC-OK-2', 'POC-SPACE-002', true],
-    ['POC-NOT-FOUND', 'POC-SPACE-001', 'NOT_FOUND'], ['POC-RATE-LIMIT', 'POC-SPACE-001', 'RATE_LIMITED'],
-    ['POC-SERVER-ERROR', 'POC-SPACE-001', 'UPSTREAM_ERROR'], ['POC-INVALID-JSON', 'POC-SPACE-001', 'UPSTREAM_ERROR'],
-    ['POC-INVALID-DATA', 'POC-SPACE-001', 'UPSTREAM_ERROR'],
-  ]) {
-    const url = new URL(API_URL);
-    url.searchParams.set('reservation_id', reservation);
-    url.searchParams.set('space_id', space);
-    const reply = worker.fetch(new Request(url));
-    const body = await reply.text();
-    const gas = createGas({ fetch: requestUrl => {
-      assert.equal(requestUrl, url.href);
-      return response(reply.status, body, true);
-    } });
-    const result = gas.lookup(reservation, space);
-    assert.equal(result.ok ? result.ok : result.error.code, expected);
-    if (result.ok) {
-      assert.equal(result.data.current_pin.pin, reservation === 'POC-OK' ? '0123' : '0099');
-      assert.ok(result.data.previous_pins.length <= 2);
-    }
-  }
 });
