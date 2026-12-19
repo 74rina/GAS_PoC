@@ -41,6 +41,8 @@ class Element {
   }
 }
 
+// TODO: 自社リポジトリに、検証用GASをデプロイしてブラウザーから検索する結合テストを追加する。
+// フォーム送信からGASを経由して、モックDBを参照する実APIまでリクエストが届くことを確認する。
 function createPage() {
   const elements = Object.fromEntries(
     Array.from(html.matchAll(/<[\w-]+\b[^<>]*\sid="([^"]+)"[^<>]*>/g), ([tag, id]) => [
@@ -80,6 +82,8 @@ function createPage() {
   return { elements, calls, submit };
 }
 
+// TODO: モックDBに検索用の予約と、先頭に0がある現在・直前の暗証番号、有効開始日を登録する。
+// 登録済みの予約を画面から検索して、会議室名・暗証番号・有効開始日の表示と履歴の開閉を確認する。
 const lookupResult = {
   space_name: '第一会議室',
   current_pin: { pin: '0123', valid_from: '2026-12-01' },
@@ -158,7 +162,7 @@ for (const { key, label, maxLength } of [
     ['不正なサロゲートを含む', '1\ud800'],
     ['最大長を超える', '1'.repeat(maxLength + 1)],
   ]) {
-    test(`${label}を送信しない（${caseName}）`, () => {
+    test(`検索リクエストを送信しない（${label}が${caseName}）`, () => {
       const { elements, calls, submit } = createPage();
       submit({ [key]: value });
 
@@ -169,6 +173,8 @@ for (const { key, label, maxLength } of [
   }
 }
 
+// TODO: 検証環境の実APIで404・422・429・500の応答を再現する。
+// 画面に各エラーの案内が表示され、暗証番号が表示されないことを確認する。
 for (const [status, code, message] of [
   [404, 'NOT_FOUND', '暗証番号を確認できませんでした。予約内容や確認できる時間をご確認ください。'],
   [422, 'INVALID_INPUT', '予約番号とスペースIDを確認してください。'],
