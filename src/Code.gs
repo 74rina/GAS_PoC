@@ -40,22 +40,22 @@ function lookupPins(reservationId, spaceId) {
   }
   if (!config) return lookupError_('CONFIG_ERROR');
 
-  // 実API接続時の仮定。予約とスペースの一致・PIN開示可否は接続先APIが判断する。
-  const url = config.url + '?reservation_id=' + encodeURIComponent(input.reservationId)
-    + '&space_id=' + encodeURIComponent(input.spaceId);
-  const headers = { Accept: 'application/json' };
-
   let response;
   try {
-    response = UrlFetchApp.fetch(url, {
-      method: 'get',
-      headers: headers,
+    response = UrlFetchApp.fetch(config.url, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      payload: JSON.stringify({
+        site_id: input.siteId,
+        reservation_id_at_site: input.reservationId
+      }),
       muteHttpExceptions: true,
       followRedirects: false,
       validateHttpsCertificates: true
     });
   } catch (_) {
-    // 例外メッセージにはURL・予約番号などが含まれ得るため返却・記録しない。
+    // 例外メッセージには機密情報が含まれ得るため返却・記録しない。
     return lookupError_('NETWORK_ERROR');
   }
 
@@ -79,18 +79,17 @@ function lookupPins(reservationId, spaceId) {
 function validateInput_(reservationId, spaceId) {
   if (typeof reservationId !== 'string' || typeof spaceId !== 'string') return null;
   if (reservationId.length > 128 || spaceId.length > 64) return null;
+  const controls = /[\u0000-\u001f\u007f-\u009f]/;
+  if (controls.test(reservationId) || controls.test(spaceId)) return null;
+
   const reservation = reservationId.trim();
   const space = spaceId.trim();
-  if (!reservation || !space || /[\u0000-\u001f\u007f-\u009f]/.test(reservation)
-      || /[\u0000-\u001f\u007f-\u009f]/.test(space)) return null;
-  // 不正なサロゲートでencodeURIComponentが例外になる入力も事前に除く。
-  try {
-    encodeURIComponent(reservation);
-    encodeURIComponent(space);
-  } catch (_) {
-    return null;
-  }
-  return { reservationId: reservation, spaceId: space };
+  // Unicodeモードで、正しいサロゲートペアを許可し、孤立したサロゲートを拒否する。
+  if (!reservation || /[\uD800-\uDFFF]/u.test(reservation) || !/^[+-]?[0-9]+$/.test(space)) return null;
+
+  const siteId = Number(space);
+  if (!Number.isSafeInteger(siteId)) return null;
+  return { reservationId: reservation, siteId: siteId };
 }
 
 function getLookupConfig_() {

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { formatWithOptions } from 'node:util';
 import vm from 'node:vm';
 
 export const API_URL = 'https://api.example.test/api/v1/public/keybox_pins/lookup';
@@ -7,6 +8,9 @@ const source = readFileSync(new URL('../src/Code.gs', import.meta.url), 'utf8');
 /** GASサービスだけをスタブ化。許可URLの追加はVM内の試験用ソースに限定する。 */
 export function createGas({ properties = {}, fetch, approveUrl = true } = {}) {
   const calls = [];
+  const logs = [];
+  // GASのログはテスト内だけで捕捉し、標準出力には流さない。
+  const captureLog = (...args) => { logs.push(formatWithOptions({ depth: null }, ...args)); };
   const settings = { LOOKUP_API_URL: API_URL, ...properties };
   const html = { title: null, meta: [], frameMode: null };
   const output = {
@@ -26,9 +30,8 @@ export function createGas({ properties = {}, fetch, approveUrl = true } = {}) {
       createHtmlOutputFromFile(name) { html.fileName = name; return output; },
       XFrameOptionsMode: { ALLOWALL: 'ALLOWALL' },
     },
-    // 予約番号・PIN・トークンをログへ出す変更が入るとテストが失敗する。
-    console: { log() { throw new Error('Unexpected logging'); }, error() { throw new Error('Unexpected logging'); } },
-    Logger: { log() { throw new Error('Unexpected logging'); } },
+    console: { log: captureLog, debug: captureLog, info: captureLog, warn: captureLog, error: captureLog },
+    Logger: { log: captureLog },
   });
   let testSource = source;
   if (approveUrl) testSource = testSource.replace(
@@ -37,9 +40,9 @@ export function createGas({ properties = {}, fetch, approveUrl = true } = {}) {
   );
   vm.runInContext(testSource, context, { filename: 'Code.gs' });
   return {
-    lookup: (reservation = 'POC-OK', space = 'POC-SPACE-001') => JSON.parse(JSON.stringify(context.lookupPins(reservation, space))),
+    lookup: (reservation = 'POC-OK', space = '1') => JSON.parse(JSON.stringify(context.lookupPins(reservation, space))),
     doGet: () => context.doGet(),
-    context, calls, settings, html,
+    context, calls, logs, settings, html,
   };
 }
 

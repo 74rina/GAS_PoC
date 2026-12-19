@@ -21,30 +21,60 @@ test('GAS returns only approved fields, preserves zeroes and truncates previous 
   assert.equal(gas.calls.length, 1);
 });
 
-test('reservation and space types, lengths, controls and malformed Unicode fail before fetch', () => {
+test('invalid reservation types, lengths, controls and malformed Unicode fail before fetch', () => {
   const gas = createGas();
-  for (const [reservation, space] of [
-    [123, 'POC-SPACE-001'], [null, 'POC-SPACE-001'], [{}, 'POC-SPACE-001'], [[], 'POC-SPACE-001'],
-    ['', 'POC-SPACE-001'], ['   ', 'POC-SPACE-001'], ['x'.repeat(129), 'POC-SPACE-001'],
-    ['x\ny', 'POC-SPACE-001'], ['x\u0000y', 'POC-SPACE-001'], ['x\u0085y', 'POC-SPACE-001'], ['\ud800', 'POC-SPACE-001'],
-    ['POC-OK', 123], ['POC-OK', null], ['POC-OK', []], ['POC-OK', {}],
-    ['POC-OK', ''], ['POC-OK', '   '], ['POC-OK', 'x'.repeat(65)],
-    ['POC-OK', 'x\ny'], ['POC-OK', 'x\u0000y'], ['POC-OK', 'x\u0085y'], ['POC-OK', '\ud800'],
+  for (const reservation of [
+    123, null, {}, [], '', '   ', 'x'.repeat(129),
+    'x\ny', 'x\u0000y', 'x\u0085y', '\tPOC-OK', 'POC-OK\n', '\ud800', '\udc00',
   ]) {
-    assert.equal(gas.lookup(reservation, space).error.code, 'INVALID_INPUT');
+    assert.equal(gas.lookup(reservation).error.code, 'INVALID_INPUT');
   }
   assert.equal(gas.calls.length, 0);
 });
 
-test('both inputs reach the API encoded without a reservation site parameter', () => {
+test('space IDs outside the supported decimal integer range fail before fetch', () => {
   const gas = createGas();
-  assert.equal(gas.lookup('x'.repeat(128), 'x'.repeat(64)).ok, true);
-  assert.equal(gas.lookup(' 予約 & space_id=other/#?+ ', ' 空間 & reservation_id=other/#?+ ').ok, true);
-  const url = new URL(gas.calls.at(-1).url);
-  assert.equal(url.origin + url.pathname, API_URL);
-  assert.deepEqual([...url.searchParams.keys()], ['reservation_id', 'space_id']);
-  assert.equal(url.searchParams.get('reservation_id'), '予約 & space_id=other/#?+');
-  assert.equal(url.searchParams.get('space_id'), '空間 & reservation_id=other/#?+');
+  for (const space of [
+    123, null, [], {}, '', '   ', '0'.repeat(65),
+    '1\n2', '1\u00002', '1\u00852', '1\n', '\ud800',
+    'abc', '1x', '1.5', '1e2', '0x10', '０１', '9007199254740993', '-9007199254740992',
+  ]) {
+    assert.equal(gas.lookup('POC-OK', space).error.code, 'INVALID_INPUT');
+  }
+  assert.equal(gas.calls.length, 0);
+});
+
+test('lookup sends the exact JSON fields by POST to the approved URL without a query', () => {
+  const gas = createGas();
+  assert.equal(gas.lookup('0012345678', '1').ok, true);
+  assert.equal(gas.calls.length, 1);
+  const { url, options: { payload, ...options } } = gas.calls[0];
+  assert.equal(url, API_URL);
+  assert.deepEqual(options, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true,
+  });
+  assert.deepEqual(JSON.parse(payload), { site_id: 1, reservation_id_at_site: '0012345678' });
+});
+
+test('JSON preserves nonnumeric reservation characters and sends safe decimal site IDs as integers', () => {
+  const reservation = '予約 & site_id=other/#?+"😀';
+  const longestReservation = 'x'.repeat(128);
+  for (const [input, space, expectedReservation, expectedSite] of [
+    [' ' + reservation + ' ', ' +001 ', reservation, 1],
+    [longestReservation, '9007199254740991', longestReservation, Number.MAX_SAFE_INTEGER],
+    ['POC-OK', '-1', 'POC-OK', -1],
+    ['POC-OK', '0', 'POC-OK', 0],
+  ]) {
+    const gas = createGas();
+    assert.equal(gas.lookup(input, space).ok, true);
+    assert.equal(gas.calls[0].url, API_URL);
+    assert.deepEqual(JSON.parse(gas.calls[0].options.payload), {
+      site_id: expectedSite, reservation_id_at_site: expectedReservation,
+    });
+  }
 });
 
 test('missing and unapproved API URLs fail without fetching', () => {
@@ -76,16 +106,6 @@ test('URL variants and arbitrary destinations are rejected', () => {
   }
 });
 
-test('fetch options prevent redirects and send only the Accept header', () => {
-  const gas = createGas();
-  const result = gas.lookup();
-  assert.equal(result.ok, true);
-  assert.deepEqual(gas.calls[0].options, {
-    method: 'get', headers: { Accept: 'application/json' },
-    muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true,
-  });
-});
-
 test('HTTP failures return fixed messages and never parse or expose raw error details', () => {
   for (const [status, code] of [[404, 'NOT_FOUND'], [422, 'INVALID_INPUT'], [429, 'RATE_LIMITED'],
     [500, 'UPSTREAM_ERROR'], [301, 'UPSTREAM_ERROR'], [302, 'UPSTREAM_ERROR'],
@@ -112,6 +132,18 @@ test('network and service failures are sanitized without sensitive exception str
   assert.doesNotMatch(JSON.stringify(result), /SECRET|POC-OK|private|0123/);
   gas.context.PropertiesService.getScriptProperties = () => { throw new Error('PRIVATE SETTINGS'); };
   assert.equal(gas.lookup().error.code, 'CONFIG_ERROR');
+  assert.equal(gas.logs.some(log => /SECRET|POC-OK|private|0123|PRIVATE SETTINGS/.test(log)), false);
+});
+
+test('lookup does not log reservation numbers, PINs or authentication information', () => {
+  const reservation = '0012345678';
+  const data = { ...sample(), token: 'AUTH-TOKEN-DO-NOT-LOG' };
+  const gas = createGas({ fetch: () => response(200, data) });
+  assert.equal(gas.lookup(reservation).ok, true);
+  const sensitiveValues = [reservation, data.current_pin.pin, ...data.previous_pins.map(pin => pin.pin), data.token];
+  for (const value of sensitiveValues) {
+    assert.equal(gas.logs.some(log => log.includes(value)), false, 'Lookup logged sensitive data');
+  }
 });
 
 test('malformed JSON, oversized responses and invalid response shapes are rejected', () => {
