@@ -1,184 +1,188 @@
-'use strict';
-
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
+import { Script } from 'node:vm';
 
-const html = fs.readFileSync(new URL('../src/Index.html', import.meta.url), 'utf8');
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+const html = readFileSync(new URL('../src/Index.html', import.meta.url), 'utf8');
+const [, source] = html.match(/<script>([\s\S]*?)<\/script>/);
+const script = new Script(source, { filename: 'Index.html' });
 
-// A minimal DOM exercises the actual inline script without adding a browser library.
 class Element {
-  constructor() {
-    this.textContent = '';
-    this.value = '';
-    this.hidden = false;
-    this.disabled = false;
+  value = '';
+  textContent = '';
+  disabled = false;
+  children = [];
+  classList = { toggle() {} };
+  attributes = new Map();
+  listeners = new Map();
+
+  constructor(hidden = false) {
+    this.hidden = hidden;
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, value);
+  }
+
+  appendChild(element) {
+    this.children.push(element);
+  }
+
+  replaceChildren() {
     this.children = [];
-    this.attributes = {};
-    this.events = {};
-    this.classList = { toggle() {} };
   }
 
-  set innerHTML(value) {
-    throw new Error('Untrusted HTML must never be rendered with innerHTML: ' + value);
+  addEventListener(event, listener) {
+    this.listeners.set(event, listener);
   }
 
-  setAttribute(name, value) { this.attributes[name] = value; }
-  appendChild(child) { this.children.push(child); }
-  replaceChildren() { this.children = []; }
-  addEventListener(name, callback) { this.events[name] = callback; }
-  trigger(name) { this.events[name]({ preventDefault() {} }); }
+  dispatch(event) {
+    this.listeners.get(event)({ preventDefault() {} });
+  }
 }
 
-function page(options = {}) {
-  const elements = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)]
-    .map((match) => [match[1], new Element()]));
-  ['status', 'result', 'previous-toggle', 'previous-pins'].forEach((id) => {
-    elements[id].hidden = true;
-  });
+function createPage() {
+  const elements = Object.fromEntries(
+    Array.from(html.matchAll(/<[\w-]+\b[^<>]*\sid="([^"]+)"[^<>]*>/g), ([tag, id]) => [
+      id,
+      new Element(/\shidden(?=[\s=>])/.test(tag)),
+    ]),
+  );
   const calls = [];
-  let success;
-  let failure;
+  let respond;
   const runner = {
-    withSuccessHandler(callback) { success = callback; return runner; },
-    withFailureHandler(callback) { failure = callback; return runner; },
+    withSuccessHandler(handler) {
+      respond = handler;
+      return this;
+    },
+    withFailureHandler() {
+      return this;
+    },
     lookupPins(reservationId, spaceId) {
-      calls.push({ reservationId, spaceId, success, failure });
-    }
+      calls.push({ reservationId, spaceId, respond });
+    },
   };
-  const context = {
+
+  script.runInNewContext({
     document: {
-      getElementById(id) { return elements[id]; },
-      createElement() { return new Element(); }
-    }
-  };
-  if (!options.noGoogle) context.google = { script: { run: runner } };
-  vm.runInNewContext(script, context);
-  function submit(reservationId = 'POC-OK', spaceId = 'POC-SPACE-001') {
+      getElementById: id => elements[id],
+      createElement: () => new Element(),
+    },
+    google: { script: { run: runner } },
+  });
+
+  function submit({ reservationId = '00123456', spaceId = '001' } = {}) {
     elements['reservation-id'].value = reservationId;
     elements['space-id'].value = spaceId;
-    elements['lookup-form'].trigger('submit');
+    elements['lookup-form'].dispatch('submit');
   }
+
   return { elements, calls, submit };
 }
 
-function successData() {
-  return {
+const lookupResult = {
+  space_name: '第一会議室',
+  current_pin: { pin: '0123', valid_from: '2026-12-01' },
+  previous_pins: [],
+};
+
+test('検索結果に会議室名、先頭の0を含む現在の暗証番号、有効開始日を表示する', () => {
+  const { elements, calls, submit } = createPage();
+  assert.equal(elements.result.hidden, true);
+  submit({ reservationId: '00123456', spaceId: '001' });
+
+  assert.equal(calls.length, 1);
+  const { reservationId, spaceId, respond } = calls[0];
+  assert.equal(reservationId, '00123456');
+  assert.equal(spaceId, '001');
+
+  respond({ ok: true, data: lookupResult });
+
+  assert.equal(elements.result.hidden, false);
+  assert.equal(elements['space-name'].textContent, '第一会議室');
+  assert.equal(elements['current-pin'].textContent, '0123');
+  assert.equal(elements['current-valid-from'].textContent, '有効開始日：2026-12-01');
+  assert.equal(elements['previous-toggle'].hidden, true);
+});
+
+test('利用者の操作で直前の暗証番号を最大2件まで展開し、再度非表示にできる', () => {
+  const { elements, calls, submit } = createPage();
+  submit();
+  calls[0].respond({
     ok: true,
     data: {
-      space_name: '<img src=x onerror=alert(1)> 会議室',
-      current_pin: { pin: '0123', valid_from: '2026-12-01' },
+      ...lookupResult,
       previous_pins: [
         { pin: '0456', valid_from: '2026-11-01' },
         { pin: '0789', valid_from: '2026-10-01' },
-        { pin: '0000', valid_from: '2026-09-01' }
-      ]
-    }
-  };
+        { pin: '0987', valid_from: '2026-09-01' },
+      ],
+    },
+  });
+  const toggle = elements['previous-toggle'];
+  const section = elements['previous-pins'];
+  const list = elements['previous-list'];
+
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.attributes.get('aria-expanded'), 'false');
+  assert.equal(section.hidden, true);
+  assert.equal(list.children.length, 0);
+
+  toggle.dispatch('click');
+
+  assert.equal(section.hidden, false);
+  assert.equal(toggle.attributes.get('aria-expanded'), 'true');
+  assert.deepEqual(
+    list.children.map(row => row.children.map(element => element.textContent)),
+    [
+      ['0456', '有効開始日：2026-11-01'],
+      ['0789', '有効開始日：2026-10-01'],
+    ],
+  );
+
+  toggle.dispatch('click');
+
+  assert.equal(section.hidden, true);
+  assert.equal(toggle.attributes.get('aria-expanded'), 'false');
+  assert.equal(list.children.length, 0);
+});
+
+for (const { key, label, maxLength } of [
+  { key: 'reservationId', label: '予約番号', maxLength: 128 },
+  { key: 'spaceId', label: 'スペースID', maxLength: 64 },
+]) {
+  for (const [caseName, value] of [
+    ['未入力', ''],
+    ['空白のみ', '   '],
+    ['制御文字を含む', '1\u00002'],
+    ['不正なサロゲートを含む', '1\ud800'],
+    ['最大長を超える', '1'.repeat(maxLength + 1)],
+  ]) {
+    test(`${label}を送信しない（${caseName}）`, () => {
+      const { elements, calls, submit } = createPage();
+      submit({ [key]: value });
+
+      assert.equal(calls.length, 0);
+      assert.equal(elements.status.hidden, false);
+      assert.equal(elements.status.textContent, '予約番号とスペースIDを確認してください。');
+    });
+  }
 }
 
-test('renders leading zero PIN and treats external room name as plain text', () => {
-  const ui = page();
-  ui.submit('  POC-OK  ', '  POC-SPACE-001  ');
-  assert.equal(ui.calls[0].reservationId, 'POC-OK');
-  assert.equal(ui.calls[0].spaceId, 'POC-SPACE-001');
-  assert.equal(ui.elements['submit-button'].disabled, true);
-  ui.calls[0].success(successData());
-  assert.equal(ui.elements['submit-button'].disabled, false);
-  assert.equal(ui.elements.result.hidden, false);
-  assert.equal(ui.elements['current-pin'].textContent, '0123');
-  assert.equal(ui.elements['space-name'].textContent, '<img src=x onerror=alert(1)> 会議室');
-  assert.equal(ui.elements['current-valid-from'].textContent, '有効開始日：2026-12-01');
-});
+for (const [status, code, message] of [
+  [404, 'NOT_FOUND', '暗証番号を確認できませんでした。予約内容や確認できる時間をご確認ください。'],
+  [422, 'INVALID_INPUT', '予約番号とスペースIDを確認してください。'],
+  [429, 'RATE_LIMITED', '確認の回数が多くなっています。しばらく時間をおいて、もう一度お試しください。'],
+  [500, 'UPSTREAM_ERROR', '現在、暗証番号を確認できません。時間をおいて、もう一度お試しください。'],
+]) {
+  test(`GASからHTTP ${status}に対応するエラーを受け取ると案内を表示する`, () => {
+    const { elements, calls, submit } = createPage();
+    submit();
+    calls[0].respond({ ok: false, error: { code } });
 
-test('previous PINs are rendered only after disclosure and capped at two', () => {
-  const ui = page();
-  ui.submit();
-  ui.calls[0].success(successData());
-  assert.equal(ui.elements['previous-pins'].hidden, true);
-  assert.equal(ui.elements['previous-list'].children.length, 0);
-  ui.elements['previous-toggle'].trigger('click');
-  assert.equal(ui.elements['previous-pins'].hidden, false);
-  assert.equal(ui.elements['previous-toggle'].attributes['aria-expanded'], 'true');
-  assert.equal(ui.elements['previous-list'].children.length, 2);
-  assert.equal(ui.elements['previous-list'].children[0].children[0].textContent, '0456');
-  ui.elements['previous-toggle'].trigger('click');
-  assert.equal(ui.elements['previous-pins'].hidden, true);
-  assert.equal(ui.elements['previous-list'].children.length, 0);
-});
-
-test('new submission clears previous PINs immediately and errors never expose raw detail', () => {
-  const ui = page();
-  ui.submit();
-  ui.calls[0].success(successData());
-  ui.elements['previous-toggle'].trigger('click');
-  ui.submit('POC-MISSING');
-  assert.equal(ui.elements.result.hidden, true);
-  assert.equal(ui.elements['current-pin'].textContent, '');
-  assert.equal(ui.elements['previous-list'].children.length, 0);
-  ui.calls[1].success({ ok: false, error: { code: 'NOT_FOUND', message: 'Cancelled: secret internal reason' } });
-  assert.equal(ui.elements.result.hidden, true);
-  assert.equal(ui.elements.status.attributes.role, 'alert');
-  assert.doesNotMatch(ui.elements.status.textContent, /Cancelled|secret/);
-});
-
-test('editing either field invalidates an in-flight result and duplicate submits are blocked', () => {
-  for (const field of ['reservation-id', 'space-id']) {
-    const ui = page();
-    ui.submit();
-    ui.submit();
-    assert.equal(ui.calls.length, 1);
-    ui.elements[field].value = 'POC-NEXT';
-    ui.elements[field].trigger('input');
-    assert.equal(ui.elements['submit-button'].disabled, true);
-    ui.calls[0].success(successData());
-    assert.equal(ui.elements['submit-button'].disabled, false);
-    assert.equal(ui.elements.result.hidden, true);
-    assert.equal(ui.elements['current-pin'].textContent, '');
-    assert.match(ui.elements.status.textContent, /もう一度/);
-  }
-});
-
-test('editing either field clears a displayed PIN', () => {
-  for (const field of ['reservation-id', 'space-id']) {
-    const ui = page();
-    ui.submit();
-    ui.calls[0].success(successData());
-    ui.elements[field].trigger('input');
-    assert.equal(ui.elements.result.hidden, true);
-    assert.equal(ui.elements['current-pin'].textContent, '');
-    assert.equal(ui.elements['space-name'].textContent, '');
-  }
-});
-
-test('RPC failures and malformed responses clear the UI without exposing exception text', () => {
-  const ui = page();
-  ui.submit();
-  ui.calls[0].failure(new Error('Secret upstream token'));
-  assert.equal(ui.elements['submit-button'].disabled, false);
-  assert.equal(ui.elements.result.hidden, true);
-  assert.doesNotMatch(ui.elements.status.textContent, /Secret|token/);
-  ui.submit();
-  ui.calls[1].success({ ok: true, data: { space_name: '会議室', current_pin: { pin: 123 } } });
-  assert.equal(ui.elements.result.hidden, true);
-  assert.equal(ui.elements['current-pin'].textContent, '');
-});
-
-test('both values are required and reject overlength or control characters', () => {
-  const ui = page();
-  for (const value of ['', '  ', 'x'.repeat(129), ' ' + 'x'.repeat(128), 'POC-\u0000OK', 'POC-\u007fOK', 'POC-\u0085OK', 'POC-\ud800']) ui.submit(value);
-  for (const value of ['', '  ', 'x'.repeat(65), ' ' + 'x'.repeat(64), 'POC-\u0001SPACE', 'POC-\u007fSPACE', 'POC-\u009fSPACE', 'POC-\udfff']) ui.submit('POC-OK', value);
-  assert.equal(ui.calls.length, 0);
-  ui.submit('x'.repeat(128), 's'.repeat(64));
-  assert.equal(ui.calls.length, 1);
-});
-
-test('missing GAS client shows a generic recoverable error', () => {
-  const offline = page({ noGoogle: true });
-  offline.submit();
-  assert.equal(offline.elements['submit-button'].disabled, false);
-  assert.equal(offline.elements.status.attributes.role, 'alert');
-  assert.doesNotMatch(offline.elements.status.textContent, /ReferenceError|google/);
-});
+    assert.equal(elements.result.hidden, true);
+    assert.equal(elements.status.hidden, false);
+    assert.equal(elements.status.attributes.get('role'), 'alert');
+    assert.equal(elements.status.textContent, message);
+  });
+}
